@@ -8600,8 +8600,8 @@ class ChatLearningTests(unittest.TestCase):
         item = self.add("fact", "I work at Fernhill Labs")
         _, log, *_ = self.chat()
         self.assertIn("Fernhill", log[0]["input"])  # ABOUT THE USER, with the message
-        run = subprocess.run([sys.executable, "memory.py", self.folder, "delete", str(item)], capture_output=True, text=True,
-                             cwd=Path(orchestrator.__file__).parent)
+        run = subprocess.run([sys.executable, "memory.py", self.folder, "delete", str(item)], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, cwd=Path(orchestrator.__file__).parent, timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         _, log, *_ = self.chat()
         self.assertNotIn("Fernhill", json.dumps(log))

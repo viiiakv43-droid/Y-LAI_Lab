@@ -302,7 +302,11 @@ class MemoryTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
         def run(*args):
-            done = subprocess.run([sys.executable, str(HERE / "memory.py"), str(self.folder), *args],
+            runner = (
+                "import runpy,sys,os; p=sys.argv[1]; sys.path.insert(0,os.path.dirname(p)); "
+                "sys.argv=[p,*sys.argv[2:]]; runpy.run_path(p,run_name='__main__')"
+            )
+            done = subprocess.run([sys.executable, "-c", runner, str(HERE / "memory.py"), str(self.folder), *args],
                                   capture_output=True, text=True, cwd=str(self.folder), env=env, timeout=60)
             return done.returncode, json.loads(done.stdout) if done.returncode == 0 else done.stdout.strip()
 
@@ -326,7 +330,11 @@ class MemoryTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
         def run(*args):
-            done = subprocess.run([sys.executable, str(HERE / "memory.py"), str(self.folder), *args],
+            runner = (
+                "import runpy,sys,os; p=sys.argv[1]; sys.path.insert(0,os.path.dirname(p)); "
+                "sys.argv=[p,*sys.argv[2:]]; runpy.run_path(p,run_name='__main__')"
+            )
+            done = subprocess.run([sys.executable, "-c", runner, str(HERE / "memory.py"), str(self.folder), *args],
                                   capture_output=True, text=True, cwd=str(self.folder), env=env, timeout=60)
             return done.returncode, done.stdout.strip().splitlines()
 

@@ -509,10 +509,14 @@ def setup_done() -> bool:
     """Whether the system drive's root lists for this app's containers (setup ran), so PowerShell can work."""
     root = os.environ.get("SystemDrive", "C:") + "\\"
     try:
-        result = subprocess.run(["icacls", root], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = subprocess.run(["icacls", root], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError:
         return False
-    return capability_sid() in result.stdout
+    output = result.stdout or b""
+    sid = capability_sid()
+    if isinstance(output, bytes):
+        return sid.encode("ascii") in output
+    return sid in output
 
 
 def revoke_all(name: str, state_dir: Path) -> None:
@@ -619,7 +623,12 @@ def run(name: str, command: str, cwd: str, temp: Path, *, shell: str = "powershe
         reader.join(5)
         code = w.DWORD()
         _k.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
-        output = b"".join(chunks).decode("utf-8", errors="replace")
+        raw_output = b"".join(chunks)
+        try:
+            output = raw_output.decode("utf-8")
+        except UnicodeDecodeError:
+            codepage = ctypes.windll.kernel32.GetOEMCP() if os.name == "nt" else 65001
+            output = raw_output.decode(f"cp{codepage}", errors="replace")
         if len(output) > OUTPUT_LIMIT:
             output = output[:OUTPUT_LIMIT // 3] + f"\n... {len(output) - OUTPUT_LIMIT} characters cut ...\n" + output[-2 * OUTPUT_LIMIT // 3:]
         return (code.value if finished else None), output
@@ -641,7 +650,7 @@ NETWORK_BLOCKED = re.compile(r"getaddrinfo|ENOTFOUND|EAI_AGAIN|No such host is k
                              r"remote name could not be resolved|could not resolve host|Temporary failure in name resolution|"
                              r"NameResolutionError|Failed to establish a new connection|ECONNREFUSED", re.I)
 BLOCKED = re.compile(r"access (is )?denied|permission denied|PermissionError|EACCES|EPERM|UnauthorizedAccess|"
-                     r"not have permission|WinError 5\b|" + NETWORK_BLOCKED.pattern, re.I)
+                     r"not have permission|отказано в доступе|доступ запрещ[её]н|нет разрешения|WinError 5\b|" + NETWORK_BLOCKED.pattern, re.I)
 
 
 def _data_folder() -> Path:

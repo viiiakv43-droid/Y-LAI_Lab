@@ -944,7 +944,7 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "All done.")
         last = client.sent[2]
         self.assertEqual(last[-1], {"role": "user", "content": orchestrator.EMPTY_FINISH})
-        self.assertEqual(last[-2]["role"], "tool")  # the empty reply itself is not replayed
+        self.assertEqual([m["role"] for m in last[-3:]], ["tool", "assistant", "user"])  # the empty reply itself is not replayed
         stuck = Client([call, empty, empty])  # still empty after the nudge: the error, as before
         with patch.object(orchestrator, "role_settings", return_value=(stuck, {})), patch.object(orchestrator, "emit"):
             self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "")
@@ -983,7 +983,7 @@ class OrchestratorTests(unittest.TestCase):
         looks = [call("look")] * orchestrator.TODO_REMINDER_CALLS
         at, sent = reminded(["[x] plan", "[-] build", "[ ] ship"], looks)  # the fed-back open list
         self.assertEqual(len(at), 1)
-        self.assertEqual(sent[at[0] - 1]["role"], "tool")  # after the 10th call's result
+        self.assertEqual([m["role"] for m in sent[at[0] - 2:at[0] + 1]], ["tool", "assistant", "user"])  # reminder follows the result via an assistant bridge
         self.assertEqual(reminded(["[x] plan", "[x] build"], looks)[0], [])  # all done
         self.assertEqual(reminded(None, looks)[0], [])  # no list
         self.assertEqual(reminded(None, [call("todo", '{"items": ["[-] build"]}')] + looks[:-1])[0], [])  # the todo call itself counts as none
@@ -3539,6 +3539,55 @@ def tool_call(name, **arguments):
     return {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": name, "arguments": json.dumps(arguments)}}]}
 
 
+class CodeMessageTests(unittest.TestCase):
+    def test_native_tool_results_are_closed_before_a_user_note(self):
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "request"},
+            tool_call("read_file", path="TaskStorage.cs"),
+            {"role": "tool", "tool_call_id": "c1", "content": "file contents"},
+        ]
+
+        orchestrator.append_user_message(messages, orchestrator.TODO_REMINDER)
+
+        self.assertEqual([m["role"] for m in messages],
+                         ["system", "user", "assistant", "tool", "assistant", "user"])
+        self.assertIn("previous tool calls have finished", messages[-2]["content"])
+        self.assertEqual(messages[-1]["content"], orchestrator.TODO_REMINDER)
+
+    def test_adjacent_user_notes_are_merged(self):
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "request"},
+            tool_call("read_file", path="TaskStorage.cs"),
+            {"role": "user", "content": "TOOL RESULTS\\nread_file: file contents"},
+        ]
+
+        orchestrator.append_user_message(messages, orchestrator.TODO_REMINDER)
+        orchestrator.append_user_message(messages, "The user has sent a follow-up.")
+
+        self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
+        self.assertIn("TOOL RESULTS", messages[-1]["content"])
+        self.assertIn(orchestrator.TODO_REMINDER, messages[-1]["content"])
+        self.assertIn("follow-up", messages[-1]["content"])
+
+    def test_screenshot_and_steer_share_one_user_message_after_tool_result(self):
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "request"},
+            tool_call("computer", steps=[]),
+            {"role": "tool", "tool_call_id": "c1", "content": "screen captured"},
+        ]
+
+        orchestrator.append_user_message(messages, "SCREENSHOT NOTE", ["image-data"])
+        orchestrator.append_user_message(messages, "Check the selected control.")
+
+        self.assertEqual([m["role"] for m in messages],
+                         ["system", "user", "assistant", "tool", "assistant", "user"])
+        self.assertEqual(messages[-1]["content"], "SCREENSHOT NOTE\n\nCheck the selected control.")
+        self.assertEqual(messages[-1]["images"], ["image-data"])
+
+
 class CodeTests(unittest.TestCase):
     """--code: one worker with file tools confined to the request's folders (folders[0] = project root)."""
 
@@ -3896,8 +3945,8 @@ class CodeTests(unittest.TestCase):
         with patch.object(orchestrator.sys, "stdin", stdin), patch.object(orchestrator, "cap_result", send_now):
             code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": [tool_call("list_files"), "Done."]})
         self.assertEqual(code, 0)
-        self.assertEqual(log[1]["messages"][-1], {"role": "user", "content": "also list the docs"})  # after the tool result
-        self.assertEqual(log[1]["messages"][-2]["role"], "tool")
+        self.assertEqual(log[1]["messages"][-1], {"role": "user", "content": "also list the docs"})
+        self.assertEqual([m["role"] for m in log[1]["messages"][-3:]], ["tool", "assistant", "user"])
         self.assertIn(("steered", {"role": "planner", "key": "k1"}), events)
         self.assertIsNone(orchestrator.STEER_HANDLER)  # the turn's end takes no more
 
@@ -4337,8 +4386,9 @@ class CodeTests(unittest.TestCase):
             code, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": [call, "done"]})
             self.assertEqual(code, 0)
             self.assertEqual(asked, [{"action": "screenshot", "url": "", "find": "Screens"}])
-            tool, shot = log[1]["messages"][-2:]
-            self.assertEqual((tool["role"], shot["role"], shot["images"]), ("tool", "user", [image]))
+            tool, bridge, shot = log[1]["messages"][-3:]
+            self.assertEqual((tool["role"], bridge["role"], shot["role"], shot["images"]),
+                             ("tool", "assistant", "user", [image]))
             sent = orchestrator.with_images([*log[1]["messages"]])[-1]
             self.assertEqual(sent["content"][1], {"type": "image_url", "image_url": {"url": image}})
             self.assertNotIn("images", sent)
@@ -4752,7 +4802,7 @@ class SandboxTests(unittest.TestCase):
                         f'echo bad> "{Path.home() / "ao-sandbox-test-probe.txt"}"'):
             code, output = self.run_(command)
             self.assertNotEqual(code, 0, command)
-            self.assertIn("denied", output.lower(), command)
+            self.assertTrue(sandbox.BLOCKED.search(output), output)
         child = f"powershell -NoProfile -Command \"Set-Content -Path '{self.outside / 'child.txt'}' -Value x\""
         self.assertNotEqual(self.run_(child)[0], 0)
         self.assertEqual(sorted(p.name for p in self.outside.iterdir()), ["secret.txt"])
@@ -4762,7 +4812,7 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual((code, output.strip()), (0, "hi"))  # plain text, no CLIXML
             code, output = self.run_(f"Set-Content -Path '{self.outside / 'ps.txt'}' -Value bad", "powershell")
             self.assertEqual(code, 1, output)  # a refused write fails the command, not just prints
-            self.assertIn("denied", output.lower())
+            self.assertTrue(sandbox.BLOCKED.search(output), output)
         sandbox.sync_grants(self.name, self.sid, {str(self.temp): "write"}, self.state)  # the folder is no longer granted
         self.assertNotEqual(self.run_(f'type "{self.readonly / "data.txt"}"')[0], 0)
 
@@ -5895,7 +5945,7 @@ class LeadTests(unittest.TestCase):
     def test_lead_auto_check_replaces_an_empty_reply(self):
         write = tool_call("write_file", path="app.py", content="x = 1")
         checks, log, events = self.auto_check([write, "", "Fixed."], [self.FAILED])
-        self.assertEqual([m["role"] for m in log[2]["messages"]], ["user", "assistant", "tool", "user"])
+        self.assertEqual([m["role"] for m in log[2]["messages"]], ["user", "assistant", "tool", "assistant", "user"])
 
     def test_auto_checks_factory_rounds_and_marks(self):
         runs = []
@@ -7963,7 +8013,13 @@ class LlamaCppTests(unittest.TestCase):
         self.assertFalse(self.state_file().exists())
 
     def test_alive_only_for_a_llama_server_process(self):
-        for image, expected in (('"llama-server.exe","41","Console"', True), ('"notepad.exe","41","Console"', False)):
+        cases = (
+            ('"llama-server.exe","41","Console"', True),
+            ('"notepad.exe","41","Console"', False),
+            (b'\x88\xad\xe4\xae\xe0\xac\xa0\xe6\xa8\xef: "llama-server.exe","41","Console"', True),
+            (b'\x88\xad\xe4\xae\xe0\xac\xa0\xe6\xa8\xef: "notepad.exe","41","Console"', False),
+        )
+        for image, expected in cases:
             with patch.object(orchestrator.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, image, "")):
                 self.assertEqual(REAL_LLAMA_ALIVE(41), expected)
 
@@ -8900,7 +8956,9 @@ class LearnRunTests(unittest.TestCase):
             first = roles["candidate"]["auto_load"]["llama_extra_args"]
             setup.ask_for("C:/b/n3/adapter.gguf")("q")
         self.assertEqual(asked, ["student", "student", "candidate", "candidate"])
-        self.assertEqual(roles["student"]["auto_load"]["llama_extra_args"], ["--flash-attn", "on", "--lora", live])
+        student_args = roles["student"]["auto_load"]["llama_extra_args"]
+        self.assertEqual(student_args[:3], ["--flash-attn", "on", "--lora"])
+        self.assertEqual(os.path.normcase(student_args[3]), os.path.normcase(live))
         self.assertEqual(first, ["--flash-attn", "on", "--lora", "C:/b/n2/adapter.gguf"])  # not a READY build: no student_role check
         self.assertEqual(roles["candidate"]["auto_load"]["llama_extra_args"], ["--flash-attn", "on", "--lora", "C:/b/n3/adapter.gguf"])
 
@@ -9359,7 +9417,7 @@ class TandemTests(unittest.TestCase):
     """Tandem mode: the stuck signals in code_loop hand the loop to the partner agent and back (spec 2026-12-08)."""
     MSGS = [{"role": "user", "content": "fix the tests"}]
 
-    def run_loop(self, replies, results, auto=True, answers=None, handlers=None, pairs=None):
+    def run_loop(self, replies, results, auto=True, answers=None, handlers=None, pairs=None, config=None):
         """code_loop of agent "planner" (paired with "reviewer" unless `pairs`) over scripted replies; `results` maps a
         command to its outputs in order. Returns (reply or error, events, swaps asked, the model each model call used)."""
         events, swaps, used = [], [], []
@@ -9390,7 +9448,7 @@ class TandemTests(unittest.TestCase):
         with patch.object(orchestrator, "role_settings", lambda c, role: (Client(role), {})),                 patch.object(orchestrator, "launcher_call", call),                 patch.object(orchestrator, "display_name", lambda c, role: {"planner": "Qwen4", "reviewer": "Flash Next"}.get(role, role)),                 patch.object(orchestrator, "emit", lambda e, **d: events.append((e, d)) if e == "tandem" else None):
             orchestrator.load_tandem({"tandem": pairs if pairs is not None else {"planner": {"deep": "reviewer", "auto": auto}}})
             try:
-                out = orchestrator.code_loop({}, "planner", "S", self.MSGS, [], handlers)
+                out = orchestrator.code_loop(config or {}, "planner", "S", self.MSGS, [], handlers)
             except orchestrator.WorkflowError as exc:
                 out = f"ERROR: {exc}"
             finally:
@@ -9491,6 +9549,17 @@ class TandemTests(unittest.TestCase):
         out, events, swaps, used = self.run_loop(replies, {})
         self.assertEqual((out, swaps), ("DONE", ["deep"]))
         self.assertEqual(used[-1], "flash-next")
+
+    def test_an_early_handover_grants_the_partner_its_own_tool_budget(self):
+        read = lambda path: tool_call("read_file", path=path)
+        config = {"roles": {"planner": {"max_tool_steps": 6}, "reviewer": {"max_tool_steps": 5}}}
+        replies = [read("same.py")] * (orchestrator.CALL_REPEATS + 1)
+        replies += [read(f"partner-{n}.py") for n in range(4)] + ["DONE"]
+
+        out, events, swaps, used = self.run_loop(replies, {}, config=config)
+
+        self.assertEqual((out, swaps), ("DONE", ["deep"]))
+        self.assertEqual(used, ["planner-own"] * 4 + ["flash-next"] * 5)
 
     def test_without_a_launcher_it_goes_on_on_the_fast_model(self):
         replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "DONE"]

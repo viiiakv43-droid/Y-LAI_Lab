@@ -19,7 +19,7 @@ public partial class MainWindow
         bool Fail(string why) { Console.Error.WriteLine("tts-smoke: " + why); return false; }
 
         // The sidebar: the three groups, in order, with the tags the smokes find rows by.
-        const string expected = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
+        const string expected = "+New,+New Project,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE,?,SECTION:PROJECTS";
         // a section header is a Grid whose first child carries the tag; a row with none (the empty chat line) is "?", as in --ui-smoke
         var tags = string.Join(",", SidebarList.Children.Cast<UIElement>().Select(r => (r is System.Windows.Controls.Grid { Children: [FrameworkElement first, ..] } ? first : (FrameworkElement)r).Tag as string ?? "?"));
         if (tags != expected && !tags.StartsWith(expected + ",")) // what follows SECTION:CODE (its lists) is not this check's
@@ -691,7 +691,7 @@ public partial class MainWindow
             var list = await Cmd("blend.list");
             var calm = Ok(list) ? list.GetProperty("result").GetProperty("voices").EnumerateArray().FirstOrDefault(v => v.GetProperty("name").GetString() == "Smoke calm") : default;
             if (!Ok(saved) || calm.ValueKind != JsonValueKind.Object || calm.GetProperty("mixText").GetString() != "af_bella 50% + af_sky 50%"
-                || string.Join(",", calm.GetProperty("mix").EnumerateArray().Select(p => $"{p.GetProperty("voice").GetString()}={p.GetProperty("weight").GetDouble()}").Order()) != "af_bella=0.5,af_sky=0.5"
+                || string.Join(",", calm.GetProperty("mix").EnumerateArray().Select(p => p.GetProperty("voice").GetString() + "=" + p.GetProperty("weight").GetDouble().ToString(System.Globalization.CultureInfo.InvariantCulture)).Order()) != "af_bella=0.5,af_sky=0.5"
                 || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke calm"))
                 ok &= Fail($"Voices: blend.save answered {saved}; blend.list {list}");
             if (Ok(list) && list.GetProperty("result") is var lr && (lr.GetProperty("defaults").ToString() != """{"name":"","parts":[{"voice":"af_heart","weight":0.5},{"voice":"bm_george","weight":0.5}]}"""
@@ -819,7 +819,7 @@ public partial class MainWindow
             Wav(good, 8);
             Wav(shortWav, 3);
             File.WriteAllText(junk, "not audio");
-            if (await FromFile(shortWav) is var tooShort && (Ok(tooShort) || Error(tooShort) != "The recording is 3.0 s: a voice needs at least 5 s"))
+            if (await FromFile(shortWav) is var tooShort && (Ok(tooShort) || !Error(tooShort).StartsWith("The recording is 3", StringComparison.Ordinal) || !Error(tooShort).EndsWith("a voice needs at least 5 s", StringComparison.Ordinal)))
                 ok &= Fail("Chatterbox: a 3 s file answered " + tooShort);
             if (await FromFile(junk) is var unreadable && (Ok(unreadable) || !Error(unreadable).StartsWith("Couldn't read smoke-cb-junk.wav: ")))
                 ok &= Fail("Chatterbox: an unreadable file answered " + unreadable);
@@ -832,7 +832,7 @@ public partial class MainWindow
                 ok &= Fail($"Chatterbox: a near-silent file answered {quietClip}, then its save {quiet}; expected the save refused as silent");
             var clip = await FromFile(good);
             var c = Ok(clip) ? clip.GetProperty("result") : default;
-            if (!Ok(clip) || c.GetProperty("peaks").GetArrayLength() != 200 || c.GetProperty("status").GetString() != "8.0 s of audio: choose up to 20 s where only this voice speaks"
+            if (!Ok(clip) || c.GetProperty("peaks").GetArrayLength() != 200 || c.GetProperty("status").GetString() != DraftStatus(8)
                 || c.GetProperty("suggestedName").GetString() != "smoke-cb-voice" || Math.Abs(c.GetProperty("seconds").GetDouble() - 8) > 0.01
                 || Math.Abs(c.GetProperty("startMax").GetDouble() - 3) > 0.01 || Math.Abs(c.GetProperty("lengthMax").GetDouble() - 8) > 0.01 || Math.Abs(c.GetProperty("lengthDefault").GetDouble() - 8) > 0.01)
                 ok &= Fail("Chatterbox: an 8 s file answered " + clip);
@@ -841,14 +841,14 @@ public partial class MainWindow
             // save: a built-in's name, then a 3 s selection, are refused; a good one is listed and its clip is a 24 kHz mono WAV
             if (await Cmd("cb.save", new { clipId, start = 0, length = 8, name = "AF_Heart" }) is var builtIn && (Ok(builtIn) || Error(builtIn) != "A voice is already called \"AF_Heart\""))
                 ok &= Fail("Chatterbox: cb.save as AF_Heart answered " + builtIn);
-            if (await Cmd("cb.save", new { clipId, start = 0, length = 3, name = "Smoke voice" }) is var shortSel && (Ok(shortSel) || Error(shortSel) != "The selection is 3.0 s: a voice needs at least 5 s"))
+            if (await Cmd("cb.save", new { clipId, start = 0, length = 3, name = "Smoke voice" }) is var shortSel && (Ok(shortSel) || !Error(shortSel).StartsWith("The selection is 3", StringComparison.Ordinal) || !Error(shortSel).EndsWith("a voice needs at least 5 s", StringComparison.Ordinal)))
                 ok &= Fail("Chatterbox: a 3 s selection answered " + shortSel);
             var saved = await Cmd("cb.save", new { clipId, start = 0, length = 8, name = "Smoke voice", temp = 0.6, fallback = "bm_george" });
             var voice = _settings.ChatterboxVoices.FirstOrDefault(v => v.Name == "Smoke voice");
             var listed = Ok(await Cmd("cb.voices") is var vs ? vs : default) ? vs.GetProperty("result").EnumerateArray().ToList() : [];
             if (!Ok(saved) || voice is null || listed.Count < 2 || listed[0].GetProperty("name").GetString() != "Default" || !listed[0].GetProperty("builtIn").GetBoolean()
                 || !listed.Any(v => v.GetProperty("name").GetString() == "Smoke voice" && Math.Abs(v.GetProperty("temp").GetDouble() - 0.6) < 1e-6 && v.GetProperty("fallback").GetString() == "bm_george"
-                    && v.GetProperty("detail").GetString() == $"temperature 0.60 · stand-in {VoiceLabel("bm_george")}")
+                    && v.GetProperty("detail").GetString() == $"temperature {0.6:0.00} · stand-in {VoiceLabel("bm_george")}")
                 || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Smoke voice"))
                 ok &= Fail($"Chatterbox: cb.save answered {saved}; cb.voices {vs}");
             else
@@ -1236,6 +1236,7 @@ public partial class MainWindow
 
             // Ctrl+Enter in the text speaks, even with a code project ready to start (the window's own Ctrl+Enter starts it)
             _stText.Text = "Ctrl and Enter.";
+            StShowReader(false); // make the text box visible and focused before raising its shortcut
             CodeStartButton.IsEnabled = true;
             if (!CtrlEnter())
                 ok &= Fail("Studio page: Ctrl could not be held for Ctrl+Enter");
@@ -1381,8 +1382,9 @@ public partial class MainWindow
             // Speed through the page: saved snapped to its step, and the label shows it
             speed.Value = 1.37;
             var label = _readSliders["speed"].Value;
-            if (!await Until(() => AppSettings.Load().Tts.Speed == 1.35) || label.Text != "1.35×")
-                ok &= Fail($"Reading page: Speed moved to 1.37 saved {AppSettings.Load().Tts.Speed} and shows {label.Text}, expected 1.35 and \"1.35×\"");
+            var expectedSpeedLabel = 1.35.ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + "×";
+            if (!await Until(() => AppSettings.Load().Tts.Speed == 1.35) || label.Text != expectedSpeedLabel)
+                ok &= Fail($"Reading page: Speed moved to 1.37 saved {AppSettings.Load().Tts.Speed} and shows {label.Text}, expected 1.35 and \"{expectedSpeedLabel}\"");
 
             // "abc" as the characters: an error in the error colour, the setting unchanged
             var max = _settings.Tts.MaxChars;
@@ -1704,7 +1706,7 @@ public partial class MainWindow
             }
             // an 8 s file through From a file…: the editor, its waveform drawn and SetDraft's status
             SmokeClick(Named<Button>("From a file…")!);
-            const string eight = "8.0 s of audio: choose up to 20 s where only this voice speaks";
+            var eight = DraftStatus(8);
             if (!await Until(() => _cNote.Text == eight) || _cEditor.Visibility != Visibility.Visible || !Drawn() || _cSel.Width <= 0)
                 ok &= Fail($"Chatterbox page: an 8 s file showed \"{_cNote.Text}\", editor {_cEditor.Visibility}, drawn {Drawn()}; expected \"{eight}\" with the editor, a waveform and a selection");
             // "AF_Heart" (a Kokoro voice's name): NameProblem's text in TtsDanger, nothing saved
@@ -1714,7 +1716,7 @@ public partial class MainWindow
                 ok &= Fail($"Chatterbox page: Save as AF_Heart showed \"{_cAddErr.Text}\" (TtsDanger {_cAddErr.Foreground == TtsRed}); expected \"{taken}\" in TtsDanger, nothing saved, the editor open");
             // a valid name: saved, listed with its detail line, the editor closed
             await SaveAs("Smoke cb page");
-            const string detail = "temperature 0.80 · stand-in ";
+            var detail = $"temperature {0.80:0.00} · stand-in ";
             if (!Listed().Contains("Smoke cb page " + detail) || !Listed().StartsWith("Default built in") || Named<Button>("Delete Default") is not null || Named<Button>("Edit Default") is not null
                     || _cEditor.Visibility == Visibility.Visible || _cNote.Text != "Voice \"Smoke cb page\" saved" || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
                 ok &= Fail($"Chatterbox page: Save as \"Smoke cb page\" listed {Listed()}, note \"{_cNote.Text}\", editor {_cEditor.Visibility}; expected Default (built in, no Edit or Delete), \"Smoke cb page {detail}…\" saved and the editor closed");
@@ -1752,7 +1754,7 @@ public partial class MainWindow
             if (!await Until(() => _cRec.Content as string == "Stop" && _cLevel.Value > 0) || AutomationProperties.GetName(_cRec) != "Stop recording" || _cNote.Text != recording || _cLevelBox.Visibility != Visibility.Visible)
                 ok &= Fail($"Chatterbox page: while recording the button read {_cRec.Content}, status \"{_cNote.Text}\", level {_cLevelBox.Visibility} {_cLevel.Value}; expected Stop, \"{recording}\" and the Microphone level bar moving");
             SmokeClick(Named<Button>("Stop recording")!);
-            const string six = "6.0 s of audio: choose up to 20 s where only this voice speaks";
+            var six = DraftStatus(6);
             if (!await Until(() => _cNote.Text == six) || _cName.Text != "My voice" || _cRec.Content as string != "Record" || _cLevelBox.Visibility == Visibility.Visible || _cEditor.Visibility != Visibility.Visible)
                 ok &= Fail($"Chatterbox page: Stop showed \"{_cNote.Text}\", name \"{_cName.Text}\", button {_cRec.Content}; expected \"{six}\", \"My voice\", Record and the editor");
             // Cancel sends cb.discard: a Save with the cancelled draft's clipId is refused

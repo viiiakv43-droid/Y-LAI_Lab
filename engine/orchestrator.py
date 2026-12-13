@@ -1443,9 +1443,14 @@ def llama_alive(pid: Any) -> bool:
     """True if `pid` is a running llama-server (not a reused pid of another program)."""
     if not isinstance(pid, int):
         return False
-    listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+    # tasklist uses the Windows OEM code page on localized systems. Decoding it as UTF-8
+    # can fail in subprocess' reader thread and leave stdout=None; the executable name is ASCII.
+    listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
                             creationflags=subprocess.CREATE_NO_WINDOW)
-    return "llama-server" in listed.stdout.lower()
+    output = listed.stdout or b""
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    return "llama-server" in output.lower()
 
 
 def llama_healthy(port: int) -> bool:
@@ -5533,6 +5538,29 @@ class Tandem:
                 "note": TANDEM_HANDOVER.format(deep=self.deep, fast=self.fast, reason=reason, confirm=confirm)}
 
 
+def append_user_message(messages: list[dict[str, Any]], content: str, images: list[str] | None = None) -> None:
+    """Append user context without breaking strict tool-call chat templates.
+
+    Native tool results must be followed by an assistant message before a new user turn.
+    Adjacent user notes (tool summaries, reminders, screenshots and steers) are merged.
+    """
+    message = {"role": "user", "content": str(content)}
+    if images:
+        message["images"] = list(images)
+    if messages and messages[-1].get("role") == "tool":
+        messages.append({"role": "assistant", "content": "The previous tool calls have finished. Continue with the following user context."})
+    if messages and messages[-1].get("role") == "user":
+        previous = messages[-1]
+        old = previous.get("content")
+        old_text = old if isinstance(old, str) else str(old or "")
+        new_text = message["content"]
+        previous["content"] = f"{old_text}\n\n{new_text}" if old_text and new_text else old_text or new_text
+        if images:
+            previous["images"] = [*previous.get("images", []), *images]
+        return
+    messages.append(message)
+
+
 def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dict[str, str]],
               tools: list[dict[str, Any]], handlers: dict[str, Any], cap: tuple[str, int] = ("max_tool_steps", 30),
               stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None,
@@ -5562,24 +5590,22 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
 
     def switch_to(switch: dict[str, Any]) -> None:  # Tandem's hand-over or hand-back: the other agent's model, with its note
-        nonlocal client, sampling, model, name, last_run, current
+        nonlocal client, sampling, model, name, last_run, current, max_steps
         client, sampling, current = *role_settings(config, switch["role"]), switch["role"]
         model = switch.get("model") or client.ensure_model(switch["role"], False)  # (a local model loads here, per MultiModel)
         name, last_run = switch["name"], None
         repeats.clear()
-        if messages[-1].get("role") == "user":
-            messages[-1] = {**messages[-1], "content": f"{messages[-1]['content']}\n\n{switch['note']}"}
-        else:
-            messages.append({"role": "user", "content": switch["note"]})
+        # Each side receives its own tool-call budget, even when Tandem switches before the lead exhausts its budget.
+        max_steps += step_cap(config, current, *cap, remote=getattr(client, "remote", False))
+        append_user_message(messages, switch["note"])
 
     current = role  # the agent this loop's model calls go to (Tandem's partner while handed over)
     step = -1
     while (step := step + 1) < max_steps:
-        if tandem and step == max_steps - 1 and tandem.phase == "fast":  # the last step: the deep model gets a fresh budget
+        if tandem and step == max_steps - 1 and tandem.phase == "fast":  # the last step: ask the partner to take over
             tandem.flag(f"it used {max_steps} tool steps without finishing")
             if switch := tandem.act():
                 switch_to(switch)
-                max_steps += step_cap(config, role, *cap, remote=getattr(client, "remote", False))
         try:
             response = client.complete(model, messages, sampling, tools)
         except WorkflowError as exc:
@@ -5622,11 +5648,9 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             messages.append({"role": "user", "content": FAKE_PICTURE})
             continue
         if not calls and check_edits and step + 2 < max_steps and (checks := check_edits()):  # (a tool call and a reply must still fit)
-            note = {"role": "user", "content": checks}
-            if content.strip():
-                messages.append(note)
-            else:
-                messages[-1] = note  # an empty reply is not replayed
+            if not content.strip():
+                messages.pop()  # an empty reply is not replayed
+            append_user_message(messages, checks)
             if tandem:
                 tandem.observe("run_checks", {}, checks)
                 if switch := tandem.act():
@@ -5638,13 +5662,14 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 return text
             nudges += 1  # an empty finish right after tool results (it took its own progress line as its answer): once, ask it on
             print(f"[{name}] empty reply after tool calls; asking it to continue ...")
-            messages[-1] = {"role": "user", "content": EMPTY_FINISH}  # the empty reply itself is not replayed
+            messages.pop()  # the empty reply itself is not replayed
+            append_user_message(messages, EMPTY_FINISH)
             continue
         if not calls:
             if nudges >= 3:
                 raise WorkflowError(f"{name} replied {nudges + 1} times in a row without a tool call; stopping the run")
             nudges += 1
-            messages.append({"role": "user", "content": nudge() if callable(nudge) else nudge})
+            append_user_message(messages, nudge() if callable(nudge) else nudge)
             continue
         nudges, results, images, acted, picture, swaps = 0, [], [], False, "", TANDEM_SWAPS[0]
         for call in calls:
@@ -5694,17 +5719,17 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             PICTURE_REPLY = picture
             return picture
         if not native:
-            messages.append({"role": "user", "content": "TOOL RESULTS\n" + "\n".join(results)})
+            append_user_message(messages, "TOOL RESULTS\n" + "\n".join(results))
         if images:  # tool messages carry text only: a screenshot goes to the model in a user message after them
-            messages.append({"role": "user", "content": SHOT_NOTE, "images": images})
+            append_user_message(messages, SHOT_NOTE, images)
         if since_todo >= TODO_REMINDER_CALLS and todo_open(todo):
             since_todo = 0
-            messages.append({"role": "user", "content": TODO_REMINDER})
+            append_user_message(messages, TODO_REMINDER)
         if steers:
             with STDIN_LOCK:  # (the stdin reader adds to it under this lock)
                 taken, steers[:] = steers[:], []
             for key, message in taken:
-                messages.append(message)
+                append_user_message(messages, str(message.get("content") or ""), message.get("images"))
                 STEERED.append(message)
                 emit("steered", role=role, key=key)
         if {"delegate", "generate_image"} & {str((c.get("function") or {}).get("name")) for c in calls} and not getattr(client, "remote", False):

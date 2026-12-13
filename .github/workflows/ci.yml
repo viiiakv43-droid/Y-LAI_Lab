@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   python-tests:
@@ -27,8 +28,28 @@ jobs:
       - name: Compile engine and tests
         run: python -m compileall -q engine tests
 
+      - name: Install JUnit reporter
+        run: python -m pip install unittest-xml-reporting==3.2.0
+
       - name: Run engine tests
-        run: python -m unittest discover -s tests -t .
+        run: python -m xmlrunner discover -s tests -t . -o test-results
+
+      - name: Publish test results
+        if: always()
+        uses: dorny/test-reporter@v2
+        with:
+          name: Python engine tests
+          path: test-results/*.xml
+          reporter: java-junit
+          fail-on-error: true
+
+      - name: Archive JUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-junit-results
+          path: test-results/
+          if-no-files-found: warn
 
   windows-build:
     name: Windows desktop build

@@ -34,8 +34,10 @@ SILENT = "print('done')\n"
 SLEEPER = """
 import subprocess, sys, time
 from pathlib import Path
+started = str(Path(__file__).with_name("grandchild-started"))
 marker = str(Path(__file__).with_name("grandchild-survived"))
-subprocess.Popen([sys.executable, "-c", "import time, sys; time.sleep(3); open(sys.argv[1], 'w').close()", marker])
+child = "import time, sys; open(sys.argv[1], 'w').close(); time.sleep(3); open(sys.argv[2], 'w').close()"
+subprocess.Popen([sys.executable, "-c", child, started, marker])
 time.sleep(60)
 """
 
@@ -116,12 +118,20 @@ class TrainerContract(unittest.TestCase):
         def wait(proc, timeout=None):
             if timeout is not None and not procs:
                 procs.append(proc)
+                started = Path(proc.args[1]).with_name("grandchild-started")
+                deadline = time.monotonic() + 5
+                while not started.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                if not started.exists():
+                    raise AssertionError("the trainer did not start its child before the interrupt")
                 raise KeyboardInterrupt
             return original(proc, timeout)
         with unittest.mock.patch.object(subprocess.Popen, "wait", wait), self.assertRaises(KeyboardInterrupt):
             self.run_script(SLEEPER)
         self.addCleanup(lambda: procs[0].poll() is None and training._kill_tree(procs[0]))
         self.assertIsNotNone(procs[0].poll(), "the trainer outlived the interrupt")
+        time.sleep(3.2)
+        self.assertFalse((self.root / "grandchild-survived").exists(), "the trainer's child process outlived the interrupt")
 
     def test_trainer_refused_on_busy_gpu_is_failed_night(self):
         result = self.run_script(BUSY)

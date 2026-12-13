@@ -2215,6 +2215,7 @@ def execute_tool(
             completed = subprocess.run(
                 command,
                 cwd=project_root,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 capture_output=True,
                 timeout=300,
@@ -2283,7 +2284,7 @@ def syntax_gate(project_root: Path, allowed: list[str], before: dict[str, str | 
                 continue
             try:
                 # Decode as UTF-8 ourselves: text=True uses the locale codepage on Windows and can lose the error text.
-                done = subprocess.run([node, "--check", name], cwd=project_root, capture_output=True, timeout=30, shell=False)
+                done = subprocess.run([node, "--check", name], cwd=project_root, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, shell=False)
                 if done.returncode:
                     output = (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-1500:]
                     error = output or f"node --check exited {done.returncode}"

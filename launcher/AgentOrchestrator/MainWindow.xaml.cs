@@ -1602,7 +1602,7 @@ public partial class MainWindow : Window
             DrainLines();
         }
         string TaskTokens() => string.Join("|", _cards.Select(c => $"{c.Role}:{c.TaskTokens}"));
-        var expected = string.Join("|", _cards.Select(c => c.Role + ":" + c.Role switch { "planner" => "300", "implementer" => "1,500", "reviewer" => "500", _ => "0" }));
+        var expected = string.Join("|", _cards.Select(c => c.Role + ":" + (c.Role switch { "planner" => 300, "implementer" => 1500, "reviewer" => 500, _ => 0 }).ToString("N0", System.Globalization.CultureInfo.CurrentCulture)));
         Feed("""{"e":"task_start"}""", """{"e":"usage","role":"planner","prompt":200,"completion":100,"tps":30}""",
              """{"e":"task","id":"T2","outcome":"counters"}""");
         if (_cards.Any(c => c.TaskTokens != "—") || !_taskWatch.IsRunning || TaskTimeText.Text != "0:00")
@@ -3264,7 +3264,7 @@ public partial class MainWindow : Window
                 var oneLine = LauncherLogic.StatsLine(StatsName("implementer"), 42.14, 1234, 5678);
                 var thinkingSection = statsOne.Content.Children.OfType<Expander>().Single();
                 if (StatsIn(thinkingSection) != oneLine || !oneLine.Contains("42.1 tok/s") || !oneLine.Contains("1,234 generated") || !oneLine.Contains("5,678 prompt") ||
-                    !((TextBlock)((StackPanel)thinkingSection.Header).Children[1]).Text.Contains("42.1 tok/s") ||
+                    !((TextBlock)((StackPanel)thinkingSection.Header).Children[1]).Text.Contains(42.14d.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture) + " tok/s") ||
                     statsOne.Stats.Text != $"{oneLine} · {LauncherLogic.TotalsLine(6912, taskBefore + 6912)} · 0s" || !statsOne.Stats.Text.Contains("Turn: 6.9k tokens"))
                     return Fail();
                 StartChatTurn("Stats multi"); // three delegations, a section each
@@ -3505,7 +3505,7 @@ public partial class MainWindow : Window
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
                 async Task<bool> LearningShows(string tag, Func<TextBlock, bool> match)
                 {
-                    SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf(tag)]);
+                    SmokeClick(SidebarList.Children.OfType<Button>().First(b => b.Tag as string == tag));
                     for (var i = 0; i < 100; i++) // the CLI runs off the UI thread
                     {
                         await Task.Delay(200);
@@ -3621,7 +3621,7 @@ public partial class MainWindow : Window
                     recipes.SelectedIndex = 0;
                     await Settle();
                     string Quants() => string.Join(",", _imgQuant.Items.OfType<ComboBoxItem>().Select(i => i.Content as string));
-                    if (_imgQuant.Visibility != Visibility.Visible || Quants() != "Q4_K · 3.6 GB,Q8_0 · 7.0 GB" || _imgQuant.SelectedIndex != 0)
+                    if (_imgQuant.Visibility != Visibility.Visible || Quants() != string.Format(System.Globalization.CultureInfo.CurrentCulture, "Q4_K · {0:0.0} GB,Q8_0 · {1:0.0} GB", 3.6, 7.0) || _imgQuant.SelectedIndex != 0)
                     {
                         Console.Error.WriteLine($"ui-smoke: quants [{Quants()}] at {_imgQuant.SelectedIndex}, {_imgQuant.Visibility}");
                         return Fail();
@@ -3629,7 +3629,7 @@ public partial class MainWindow : Window
                     _imgQuant.SelectedIndex = 1;
                     await Settle();
                     if (ImageGen.Recipes[0].Files[0].Path != "z_image_turbo-Q8_0.gguf" || AppSettings.Load().ImageQuants.GetValueOrDefault("z-image-turbo")?.Path != "z_image_turbo-Q8_0.gguf" ||
-                        (recipes.Items[0] as ComboBoxItem)?.Content as string is not { } zItem || !zItem.Contains("Download (9.6 GB)") || _imgQuant.SelectedIndex != 1)
+                        (recipes.Items[0] as ComboBoxItem)?.Content as string is not { } zItem || !zItem.Contains(string.Format(System.Globalization.CultureInfo.CurrentCulture, "Download ({0:0.#} GB)", 9.6)) || _imgQuant.SelectedIndex != 1)
                     {
                         Console.Error.WriteLine($"ui-smoke: Q8_0 picked: {ImageGen.Recipes[0].Files[0].Path}, \"{(recipes.Items[0] as ComboBoxItem)?.Content}\", at {_imgQuant.SelectedIndex}");
                         return Fail();
@@ -3640,7 +3640,7 @@ public partial class MainWindow : Window
                         return Fail();
                     recipes.SelectedIndex = mossAt; // the folder's MOSS: an entry of the MOSS row's quant list
                     await Settle();
-                    if (_imgQuant.Visibility != Visibility.Visible || !Quants().Split(',').Any(q => q.StartsWith("Q8_0 · ") && q.Contains("✓ · on this PC")))
+                    if (_imgQuant.Visibility != Visibility.Visible || !_imgQuant.Items.OfType<ComboBoxItem>().Any(item => item.Content is string q && q.StartsWith("Q8_0 · ", StringComparison.Ordinal) && q.Contains("✓ · on this PC", StringComparison.Ordinal)))
                     {
                         Console.Error.WriteLine($"ui-smoke: the MOSS row's quants [{Quants()}], {_imgQuant.Visibility}");
                         return Fail();
@@ -4653,9 +4653,12 @@ public partial class MainWindow : Window
                 string.Concat(Enumerable.Repeat("<p>The readme text.</p>", 20)) + "<p style='margin-top:3000px'>Screens here</p></article></main>");
             var (pageText, _) = await BrowserAnswerAsync("open", new Uri(pageFile).AbsoluteUri, true, 0, "");
             var (shotText, shot) = await BrowserAnswerAsync("screenshot", "", false, 0, "Screens");
-            var scrolled = await _tab!.Web.CoreWebView2.ExecuteScriptAsync("window.scrollY") is var y && double.TryParse(y, out var dy) && dy > 1000;
+            var y = await _tab!.Web.CoreWebView2.ExecuteScriptAsync("window.scrollY");
+            var parsedY = double.TryParse(y.Trim('"'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dy);
+            var scrolled = parsedY && dy > 1000;
             var pageOk = pageText.Contains("VISIBLE TEXT:\nMAIN CONTENT:\nREADME") && pageText.IndexOf("REST OF THE PAGE:\ntop") > pageText.IndexOf("The readme text.") && pageText.Contains("menu item") &&
                          shot?.StartsWith("data:image/jpeg;base64,/9j/") == true && shotText.Contains("scrolled to the first \"Screens\"") && scrolled;
+            // All browser page assertions are combined in pageOk above.
             CloseTab(_tab!);
             File.Delete(pageFile);
             if (!pageOk)
@@ -5393,7 +5396,7 @@ public partial class MainWindow : Window
             return;
         _polling = true;
         try { await PollLlamaAsync(card); }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             // /slots unavailable: the per-call numbers from the orchestrator still arrive.
         }

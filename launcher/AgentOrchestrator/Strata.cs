@@ -316,9 +316,12 @@ internal static class Strata
     // null when the reply is not that (the call failed).
     public static string[]? Running(string output)
     {
+        // launch --status prints its JSON followed by a human-readable readiness line, even with --output json.
+        // Parse the JSON record only; parsing the entire stdout incorrectly hides every running profile.
+        var jsonLine = output.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith('{'));
         try
         {
-            return JsonNode.Parse(output) is { } json && json["ok"]?.GetValueKind() == JsonValueKind.True && json["running"] is JsonArray running
+            return jsonLine is not null && JsonNode.Parse(jsonLine) is { } json && json["ok"]?.GetValueKind() == JsonValueKind.True && json["running"] is JsonArray running
                 ? running.Select(r => (string?)r?["profile"]).OfType<string>().Where(p => p.Length > 0).ToArray() : null;
         }
         catch (Exception x) when (x is JsonException or InvalidOperationException) { return null; }
@@ -382,6 +385,8 @@ internal static class Strata
                 throw new InvalidOperationException("Strata: " + what);
         }
         Assert(FirstProfile("launch-iq3_xxs-128k  4a873be040381b8c\r\nother 1\r\n") == "launch-iq3_xxs-128k" && FirstProfile("\n") is null && FirstProfile("{\"ok\":false}") is null, "the profile");
+        Assert(Running("{\"ok\":true,\"running\":[{\"profile\":\"launch-flash-next-fast\"}]}\r\nflash-next-fast: ready at http://127.0.0.1:8080\r\n") is ["launch-flash-next-fast"]
+            && Running("not json") is null, "launch status with its human-readable line");
         Assert(ParseStatus(0, """{"ok": true, "state": "ready", "generation_ready": true, "api_url": "http://127.0.0.1:8090"}""") is { Ready: true, State: "ready", Port: 8090, Error: "" }, "a ready status");
         Assert(ParseStatus(0, """{"ok": true, "state": "loading", "generation_ready": false}""") is { Ready: false, State: "loading", Port: 8080, Error: "" }, "a loading status");
         Assert(ParseStatus(3, """{"schema_version": 1, "ok": false, "error": {"code": 3, "message": "stopped by itself"}}""") is { Ready: false, State: "stopped", Error: "stopped by itself" }, "a failed status");

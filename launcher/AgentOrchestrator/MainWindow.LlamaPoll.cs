@@ -109,15 +109,15 @@ public partial class MainWindow
             await PollLlamaAsync(card);
             await Task.Delay(200);
             await PollLlamaAsync(card);
-            if (card.Status != "Reading prompt 1,000 / 2,000" || !card.TokensPerSec.StartsWith("Prompt:") ||
-                !_reply.Status.Text.EndsWith("is reading the conversation: 1,000 / 2,000 tokens…"))
+            if (card.Status != $"Reading prompt {1000:N0} / {2000:N0}" || !card.TokensPerSec.StartsWith("Prompt:") ||
+                !_reply.Status.Text.EndsWith($"is reading the conversation: {1000:N0} / {2000:N0} tokens…"))
                 return Fail($"{card.Status} | {card.TokensPerSec} | {_reply.Status.Text}");
             // a long quiet while it reads: the silence timer leaves the reading line (no "Waiting for the model…" between polls)
             var quietSince = _quietSince;
             _quietSince = _clockMs() - 60_000;
             ShowQuiet();
             _quietSince = quietSince;
-            if (!_reply.Status.Text.EndsWith("is reading the conversation: 1,000 / 2,000 tokens…"))
+            if (!_reply.Status.Text.EndsWith($"is reading the conversation: {1000:N0} / {2000:N0} tokens…"))
                 return Fail("the silence timer replaced the reading line: " + _reply.Status.Text);
             await PollLlamaAsync(card);
             await PollLlamaAsync(card);

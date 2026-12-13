@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - codex/ci-windows-validation-20261213
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python engine tests
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile engine and tests
+        run: python -m compileall -q engine tests
+
+      - name: Run engine tests
+        run: python -m unittest discover -s tests -t .
+
+  windows-build:
+    name: Windows desktop build
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build WPF desktop app
+        run: dotnet build .\launcher\AgentOrchestrator\AgentOrchestrator.csproj -c Release -r win-x64

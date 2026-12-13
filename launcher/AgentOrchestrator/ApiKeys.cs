@@ -95,9 +95,11 @@ public static class ApiKeys
     // At startup: every variable's active key into the process's environment (a saved key wins over a variable of the same name).
     public static void ApplyAll()
     {
-        foreach (var (name, v) in Load())
-            if (name != LocalApi.KeyName && ValidName(name) && ActiveKey(v) is { Length: > 0 } key) // the Local API key is read from the store, never exported
-                Environment.SetEnvironmentVariable(name, key);
+        var vars = Load();
+        var userNames = Environment.GetEnvironmentVariables(EnvironmentVariableTarget.User).Keys.OfType<string>();
+        foreach (var name in vars.Keys.Concat(userNames).Distinct(StringComparer.OrdinalIgnoreCase))
+            if (!name.Equals(LocalApi.KeyName, StringComparison.OrdinalIgnoreCase) && ValidName(name))
+                Apply(name, vars.GetValueOrDefault(name)); // saved key wins; otherwise inherit the user's environment for child workers
     }
 
     // Adds the key under that name (or replaces the key of that name) and makes it the active one.
@@ -165,7 +167,8 @@ public static class ApiKeys
     public static void SelfTest()
     {
         const string Name = "AO_SELFTEST_API_KEY";
-        var (dataBefore, keyBefore) = (Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"), Environment.GetEnvironmentVariable(Name));
+        var (dataBefore, keyBefore, userKeyBefore) = (Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"), Environment.GetEnvironmentVariable(Name),
+            Environment.GetEnvironmentVariable(Name, EnvironmentVariableTarget.User));
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-keys-{Guid.NewGuid():N}");
         static void Check(bool ok, string what)
         {
@@ -219,6 +222,12 @@ public static class ApiKeys
             Remove(Name, "Work");
             Check(!Has(Name) && Labels(Name).Count == 0 && Env() is null, "Removing the last key failed.");
 
+            // User-scope keys must be inherited by the process too, so workers launched from it can use remote APIs.
+            Environment.SetEnvironmentVariable(Name, "sk-user-env", EnvironmentVariableTarget.User);
+            Environment.SetEnvironmentVariable(Name, null);
+            ApplyAll();
+            Check(!Has(Name) && Env() == "sk-user-env", "ApplyAll did not inherit the user's environment key.");
+
             Save(LocalApi.KeyName, "Default", "sk-local-api");
             Environment.SetEnvironmentVariable(LocalApi.KeyName, null);
             ApplyAll();
@@ -234,6 +243,7 @@ public static class ApiKeys
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             Environment.SetEnvironmentVariable(Name, keyBefore);
+            Environment.SetEnvironmentVariable(Name, userKeyBefore, EnvironmentVariableTarget.User);
             try { Directory.Delete(area, true); } catch (IOException) { }
         }
     }

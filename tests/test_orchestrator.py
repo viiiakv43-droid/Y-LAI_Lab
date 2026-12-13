@@ -3260,7 +3260,7 @@ class ChatTests(unittest.TestCase):
             (Path(folder) / "config.json").write_text('{"roles": {}}', encoding="utf-8")
             (Path(folder) / "r.json").write_text(json.dumps({"mode": "single", "worker": "nobody", "messages": self.MSGS}), encoding="utf-8")
             done = subprocess.run([sys.executable, str(Path(orchestrator.__file__)), "--project", folder, "--chat", str(Path(folder) / "r.json"),
-                                   "--events", "--non-interactive"], capture_output=True, text=True)
+                                   "--events", "--non-interactive"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 1)
         self.assertIn("ERROR: Unknown chat worker", done.stderr)
 
@@ -3271,7 +3271,7 @@ class ChatTests(unittest.TestCase):
             (Path(folder) / "config.json").write_text(json.dumps(config), encoding="utf-8")
             (Path(folder) / "r.json").write_text(json.dumps(request), encoding="utf-8")
             done = subprocess.run([sys.executable, str(Path(orchestrator.__file__)), "--project", folder, "--chat", str(Path(folder) / "r.json"),
-                                   "--events", "--non-interactive"], capture_output=True, text=True)
+                                   "--events", "--non-interactive"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 1)
         self.assertIn("ERROR:", done.stderr)
         self.assertNotIn("Traceback", done.stderr)

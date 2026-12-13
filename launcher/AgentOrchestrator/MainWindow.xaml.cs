@@ -1391,7 +1391,7 @@ public partial class MainWindow : Window
             foreach (var json in new[] { """{"e":"delta","role":"implementer","kind":"text","text":"tok "}""", """{"e":"usage","role":"implementer","prompt":7,"completion":3,"tps":21}""" })
                 _lines.Enqueue(LauncherLogic.EventPrefix + json);
             DrainLines();
-            if (!main.IsActive || implementer.IsActive || _activeRole != "planner" || main.TokensPerSec != "21.0 tok/s" || !main.TurnDetail.Contains("↑ 7 prompt") ||
+            if (!main.IsActive || implementer.IsActive || _activeRole != "planner" || main.TokensPerSec != 21d.ToString("0.0", System.Globalization.CultureInfo.CurrentCulture) + " tok/s" || !main.TurnDetail.Contains("↑ 7 prompt") ||
                 implementer.TokensPerSec != "—" || main.Covers != "Planner · Implementer")
                 return Fail();
             main.ClearLive();
@@ -1591,7 +1591,7 @@ public partial class MainWindow : Window
             return Fail();
         _lines.Enqueue(LauncherLogic.EventPrefix + """{"e":"usage","role":"implementer","prompt":123,"completion":77,"tps":42}""");
         DrainLines();
-        if (live.LiveCompletion != 0 || !live.TurnDetail.Contains("123 prompt") || !live.TurnDetail.Contains("77 generated") || live.TokensPerSec != "42.0 tok/s")
+        if (live.LiveCompletion != 0 || !live.TurnDetail.Contains("123 prompt") || !live.TurnDetail.Contains("77 generated") || live.TokensPerSec != 42d.ToString("0.0", System.Globalization.CultureInfo.CurrentCulture) + " tok/s")
             return Fail();
         // Task counters: TASK TOKENS commit on task_end (usage only, no live estimates) and hold through the next
         // task; TASK TIME freezes at task_end and restarts at task_start; TURN TIME restarts per role and freezes on stop.

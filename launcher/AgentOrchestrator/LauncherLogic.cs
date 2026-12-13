@@ -2314,6 +2314,9 @@ internal static class LauncherLogic
 
     public static void SelfTest()
     {
+        // Keep formatting assertions deterministic on Windows installations using non-English number/date cultures.
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
         ModelOptions.SelfTest();
         ContextSnapshot.SelfTest();
         RemoteCatalog.SelfTest();

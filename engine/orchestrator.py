@@ -5214,7 +5214,7 @@ def code_path(raw: str, folders: list[dict[str, str]], write: bool = False) -> P
         raise WorkflowError("No folders are granted here, so there are no local files to open")
     path = Path(str(raw or "").strip() or ".")
     path = (path if path.is_absolute() else Path(folders[0]["path"]) / path).resolve()
-    inside = [f for f in folders if path == Path(f["path"]) or Path(f["path"]) in path.parents]
+    inside = [f for f in folders if path == Path(f["path"]).resolve() or Path(f["path"]).resolve() in path.parents]
     if not inside:
         raise WorkflowError(f"Path is outside the granted folders: {raw}")
     parts = [p.lower() for p in path.parts]
@@ -5254,7 +5254,7 @@ def code_walk(folder: Path, folders: list[dict[str, str]]):
 
 def code_handlers(folders: list[dict[str, str]]) -> dict[str, Any]:
     """The read-only Code tools; each returns a string and raises WorkflowError/OSError on bad input."""
-    root = Path(folders[0]["path"])
+    root = Path(folders[0]["path"]).resolve()
     shown = lambda p: p.relative_to(root).as_posix() if root in p.parents else str(p)
 
     def folder(raw: str) -> Path:

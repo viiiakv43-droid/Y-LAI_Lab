@@ -56,7 +56,7 @@ def train(profile: dict, dataset: Path, out: Path, log: Path, settings: dict, si
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "ab") as sink:
         # cwd=out: Unsloth writes its compiled cache to the working folder
-        proc = subprocess.Popen(args, stdout=sink, stderr=subprocess.STDOUT, cwd=out, env=env, creationflags=NO_WINDOW)
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT, cwd=out, env=env, creationflags=NO_WINDOW)
         try:
             code = proc.wait(timeout=minutes * 60)
         except subprocess.TimeoutExpired:

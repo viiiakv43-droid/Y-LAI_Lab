@@ -4819,7 +4819,7 @@ class SandboxTests(unittest.TestCase):
     def test_git_stays_read_only_and_its_acl_comes_back_exactly(self):
         (self.granted / ".git" / "hooks").mkdir(parents=True)
         (self.granted / ".git" / "config").write_bytes(b"[core]\n")
-        acl = lambda p: subprocess.run(["icacls", str(p)], capture_output=True, text=True).stdout.replace(str(p), "")
+        acl = lambda p: subprocess.run(["icacls", str(p)], capture_output=True, text=True, errors="replace").stdout.replace(str(p), "")
         sandbox.sync_grants(self.name, self.sid, {str(self.temp): "write"}, self.state)  # the folder ungranted, as it was
         before = [acl(self.granted / ".git"), acl(self.granted / ".git" / "config")]
         sandbox.sync_grants(self.name, self.sid, {str(self.granted): "write", str(self.temp): "write"}, self.state)

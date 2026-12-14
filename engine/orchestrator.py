@@ -1500,7 +1500,7 @@ def gpu_free_mib() -> int | None:
     """Free memory of the first GPU in MiB from nvidia-smi; None without nvidia-smi or a figure."""
     try:
         listed = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True,
-                                text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+                                text=True, errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
         return int(listed.stdout.splitlines()[0].strip())
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
@@ -2222,6 +2222,7 @@ def execute_tool(
                 cwd=project_root,
                 stdin=subprocess.DEVNULL,
                 text=True,
+                errors="replace",
                 capture_output=True,
                 timeout=300,
                 shell=False,

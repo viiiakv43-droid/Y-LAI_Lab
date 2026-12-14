@@ -160,7 +160,7 @@ def delete_container(name: str) -> None:
 # ---- folder grants: ACEs for the container's SID, kept equal to the wanted set (state file per container)
 
 def _icacls(*args: str) -> None:
-    result = subprocess.run(["icacls", *args, "/Q", "/C"], capture_output=True, text=True,
+    result = subprocess.run(["icacls", *args, "/Q", "/C"], capture_output=True, text=True, errors="replace",
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode != 0:
         raise SandboxError(f"icacls {' '.join(args[:2])} failed: {(result.stdout + result.stderr).strip()[-400:]}")
@@ -422,7 +422,7 @@ def environment_key(undo: bool, state_dir: Path, key: str = ENVIRONMENT_KEY) -> 
                   f"$a.Sddl }}; $a.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object {{ "
                   f"$_.IdentityReference.Value -like 'S-1-15-*' }} | ForEach-Object {{ [void]$a.RemoveAccessRuleSpecific($_) }}; Set-Acl '{key}' $a")
     state_dir.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, errors="replace",
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode != 0 or result.stderr.strip():
         return f"FAILED {key}: {(result.stderr or result.stdout).strip()[-300:]}"
